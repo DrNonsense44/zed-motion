@@ -841,13 +841,15 @@ impl AutoUpdater {
         };
 
         #[cfg(all(windows, not(test)))]
-        let install_result = cx
-            .background_spawn(async move {
-                let result = install_motion(&target_path, package);
+        let install_result = {
+            let archive = target_path.clone();
+            cx.background_spawn(async move {
+                let result = install_motion(&archive, package);
                 drop(installer_dir);
                 result
             })
-            .await;
+            .await
+        };
         #[cfg(all(not(windows), not(test)))]
         let install_result = {
             let running_app_path = cx.update(|cx| cx.app_path())?;
