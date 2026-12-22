@@ -400,6 +400,7 @@ pub struct ExtensionsPage {
     installed_search_results: Vec<ExtensionIndexEntry>,
     /// Results of the latest fetch, empty if it failed.
     remote_extensions: Vec<ExtensionMetadata>,
+    motion_cards: ui::motion::RevealBatch,
     displayed_extensions: Vec<DisplayedExtension>,
     query_editor: Entity<Editor>,
     query_contains_error: bool,
@@ -464,6 +465,7 @@ impl ExtensionsPage {
                 filter: ExtensionFilter::All,
                 installed_search_results: Vec::new(),
                 remote_extensions: Vec::new(),
+                motion_cards: Default::default(),
                 displayed_extensions: Vec::new(),
                 query_contains_error: false,
                 provides_filter,
@@ -627,6 +629,7 @@ impl ExtensionsPage {
         };
         let remote_row = |(index, _)| DisplayedExtension::Remote(index);
 
+        self.motion_cards.reset();
         self.displayed_extensions = match self.filter {
             ExtensionFilter::All if self.fetch_state == ExtensionFetchState::Failed => {
                 installed_rows.map(installed_row).collect()
@@ -728,14 +731,18 @@ impl ExtensionsPage {
     fn render_extensions(
         &mut self,
         range: Range<usize>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<ExtensionCard> {
+    ) -> Vec<Div> {
         let extension_store = self.extension_store.read(cx);
         range
             .filter_map(|index| {
                 let row = *self.displayed_extensions.get(index)?;
-                self.render_extension(row, extension_store, cx)
+                let card = self.render_extension(row, extension_store, cx)?;
+                Some(
+                    self.motion_cards
+                        .row(div().w_full().child(card), 0, index, window, cx),
+                )
             })
             .collect()
     }

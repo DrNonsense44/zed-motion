@@ -1,4 +1,8 @@
 use anyhow::{Context as _, Result};
+#[cfg(windows)]
+pub mod motion_install;
+#[cfg(windows)]
+mod motion_package;
 use client::Client;
 use db::kvp::KeyValueStore;
 use futures_lite::StreamExt;
@@ -182,7 +186,6 @@ pub struct AutoUpdater {
     current_version: Version,
     client: Arc<Client>,
     pending_poll: Option<Task<Option<()>>>,
-    quit_subscription: Option<gpui::Subscription>,
     update_check_type: UpdateCheckType,
     _wake_subscription: gpui::Subscription,
     dismissed_status: Option<AutoUpdateStatus>,
@@ -342,6 +345,10 @@ pub fn check(_: &Check, window: &mut Window, cx: &mut App) {
 }
 
 pub fn release_notes_url(cx: &mut App) -> Option<String> {
+    #[cfg(windows)]
+    if let Some(build) = option_env!("MOTION_BUILD") {
+        return Some(format!("{}/tag/build-{build}", motion_package::RELEASES));
+    }
     let release_channel = ReleaseChannel::try_global(cx)?;
     let url = match release_channel {
         ReleaseChannel::Stable | ReleaseChannel::Preview => {
@@ -368,13 +375,10 @@ pub fn view_release_notes(_: &ViewReleaseNotes, cx: &mut App) -> Option<()> {
     None
 }
 
-#[cfg(not(target_os = "windows"))]
 const INSTALLER_DIR_PREFIX: &str = "zed-auto-update";
 
-#[cfg(not(target_os = "windows"))]
 struct InstallerDir(tempfile::TempDir);
 
-#[cfg(not(target_os = "windows"))]
 impl InstallerDir {
     async fn new() -> Result<Self> {
         Ok(Self(
@@ -386,28 +390,6 @@ impl InstallerDir {
 
     fn path(&self) -> &Path {
         self.0.path()
-    }
-}
-
-#[cfg(target_os = "windows")]
-struct InstallerDir(PathBuf);
-
-#[cfg(target_os = "windows")]
-impl InstallerDir {
-    async fn new() -> Result<Self> {
-        let installer_dir = std::env::current_exe()?
-            .parent()
-            .context("No parent dir for Zed.exe")?
-            .join("updates");
-        if smol::fs::metadata(&installer_dir).await.is_ok() {
-            smol::fs::remove_dir_all(&installer_dir).await?;
-        }
-        smol::fs::create_dir(&installer_dir).await?;
-        Ok(Self(installer_dir))
-    }
-
-    fn path(&self) -> &Path {
-        self.0.as_path()
     }
 }
 
@@ -431,23 +413,6 @@ impl AutoUpdater {
     }
 
     fn new(current_version: Version, client: Arc<Client>, cx: &mut Context<Self>) -> Self {
-        // On windows, executable files cannot be overwritten while they are
-        // running, so we must wait to overwrite the application until quitting
-        // or restarting. When quitting the app, we spawn the auto update helper
-        // to finish the auto update process after Zed exits. When restarting
-        // the app after an update, we use `set_restart_path` to run the auto
-        // update helper instead of the app, so that it can overwrite the app
-        // and then spawn the new binary.
-        #[cfg(target_os = "windows")]
-        let quit_subscription = Some(cx.on_app_quit(|_, _| finalize_auto_update_on_quit()));
-        #[cfg(not(target_os = "windows"))]
-        let quit_subscription = None;
-
-        cx.on_app_restart(|this, _| {
-            this.quit_subscription.take();
-        })
-        .detach();
-
         // A download or check that was in flight when the machine went to sleep
         // is almost certainly riding a TCP connection that silently died during
         // suspend, so it would otherwise appear to stall indefinitely.
@@ -463,7 +428,6 @@ impl AutoUpdater {
             current_version,
             client,
             pending_poll: None,
-            quit_subscription,
             update_check_type: UpdateCheckType::Automatic,
             _wake_subscription: wake_subscription,
             dismissed_status: None,
@@ -494,15 +458,6 @@ impl AutoUpdater {
             });
 
         cx.spawn(async move |this, cx| {
-            if cfg!(target_os = "windows") {
-                use util::ResultExt;
-
-                cleanup_windows()
-                    .await
-                    .context("failed to cleanup old directories")
-                    .log_err();
-            }
-
             #[cfg(all(not(target_os = "windows"), not(test)))]
             cx.background_spawn(cleanup_stale_installer_dirs()).detach();
 
@@ -518,6 +473,11 @@ impl AutoUpdater {
     }
 
     pub fn poll(&mut self, check_type: UpdateCheckType, cx: &mut Context<Self>) {
+        if cfg!(windows) && self.status.is_updated() {
+            self.dismissed_status = None;
+            cx.notify();
+            return;
+        }
         if check_type.is_manual() {
             self.dismissed_status = None;
         }
@@ -755,17 +715,64 @@ impl AutoUpdater {
             cx.notify();
         });
 
-        let fetched_release_data =
-            Self::get_release_asset(&this, release_channel, None, "zed", OS, ARCH, cx).await?;
-        let fetched_version = fetched_release_data.clone().version;
-        let app_commit_sha = Ok(cx.update(|cx| AppCommitSha::try_global(cx).map(|sha| sha.full())));
-        let newer_version = Self::check_if_fetched_version_is_newer(
-            release_channel,
-            app_commit_sha,
-            installed_version,
-            fetched_version,
-            previous_status.clone(),
-        )?;
+        #[cfg(all(windows, not(test)))]
+        let package = {
+            let url = format!("{}/latest/download/motion.signed", motion_package::RELEASES);
+            let mut response = client.get(&url, Default::default(), true).await?;
+            anyhow::ensure!(
+                response.status().is_success(),
+                "Motion update check: {}",
+                response.status()
+            );
+            let mut bytes = Vec::new();
+            AsyncReadExt::take(response.body_mut(), 8192)
+                .read_to_end(&mut bytes)
+                .await?;
+            motion_package::verify(&bytes, &hex::decode(motion_package::PUBLIC_KEY)?)?
+        };
+        #[cfg(all(windows, not(test)))]
+        let (fetched_release_data, newer_version) = {
+            let root = motion_install::root()?;
+            let version = Version::parse(&format!(
+                "{}+motion.{}.{}",
+                package.zed, package.motion, package.build
+            ))?;
+            let newer = motion_install::accepts(&root, package.build)
+                && Version::parse(&package.zed)?
+                    >= Version::new(
+                        installed_version.major,
+                        installed_version.minor,
+                        installed_version.patch,
+                    )
+                && option_env!("MOTION_BUILD")
+                    .and_then(|n| n.parse::<u64>().ok())
+                    .is_some_and(|n| package.build > n);
+            let asset = ReleaseAsset {
+                url: format!(
+                    "{}/download/build-{}/Motion.zip",
+                    motion_package::RELEASES,
+                    package.build
+                ),
+                version: version.to_string(),
+            };
+            (asset, newer.then_some(version))
+        };
+        #[cfg(any(not(windows), test))]
+        let (fetched_release_data, newer_version) = {
+            let fetched_release_data =
+                Self::get_release_asset(&this, release_channel, None, "zed", OS, ARCH, cx).await?;
+            let fetched_version = fetched_release_data.clone().version;
+            let app_commit_sha =
+                Ok(cx.update(|cx| AppCommitSha::try_global(cx).map(|sha| sha.full())));
+            let newer_version = Self::check_if_fetched_version_is_newer(
+                release_channel,
+                app_commit_sha,
+                installed_version,
+                fetched_version,
+                previous_status.clone(),
+            )?;
+            (fetched_release_data, newer_version)
+        };
 
         let Some(newer_version) = newer_version else {
             this.update(cx, |this, cx| {
@@ -833,7 +840,15 @@ impl AutoUpdater {
             None => return Ok(()),
         };
 
-        #[cfg(not(test))]
+        #[cfg(all(windows, not(test)))]
+        let install_result = cx
+            .background_spawn(async move {
+                let result = install_motion(&target_path, package);
+                drop(installer_dir);
+                result
+            })
+            .await;
+        #[cfg(all(not(windows), not(test)))]
         let install_result = {
             let running_app_path = cx.update(|cx| cx.app_path())?;
             let background_executor = cx.background_executor().clone();
@@ -923,7 +938,7 @@ impl AutoUpdater {
         let filename = match OS {
             "macos" => anyhow::Ok("Zed.dmg"),
             "linux" => Ok("zed.tar.gz"),
-            "windows" => Ok("Zed.exe"),
+            "windows" => Ok("Motion.zip"),
             unsupported_os => anyhow::bail!("not supported: {unsupported_os}"),
         }?;
 
@@ -951,7 +966,6 @@ impl AutoUpdater {
             "linux" => {
                 install_release_linux(&installer_dir, &target_path, channel, running_app_path).await
             }
-            "windows" => install_release_windows(&target_path).await,
             unsupported_os => anyhow::bail!("not supported: {unsupported_os}"),
         }
     }
@@ -1295,64 +1309,15 @@ async fn cleanup_stale_installer_dirs() {
     }
 }
 
-async fn cleanup_windows() -> Result<()> {
-    let parent = std::env::current_exe()?
-        .parent()
-        .context("No parent dir for Zed.exe")?
-        .to_owned();
-
-    // keep in sync with crates/auto_update_helper/src/updater.rs
-    _ = smol::fs::remove_dir(parent.join("updates")).await;
-    _ = smol::fs::remove_dir(parent.join("install")).await;
-    _ = smol::fs::remove_dir(parent.join("old")).await;
-
-    Ok(())
-}
-
-async fn install_release_windows(downloaded_installer: &Path) -> Result<Option<PathBuf>> {
-    let mut cmd = new_command(downloaded_installer);
-    cmd.arg("/verysilent")
-        .arg("/update=true")
-        .arg("/MERGETASKS=!desktopicon");
-    let output = cmd.output().await?;
-    anyhow::ensure!(
-        output.status.success(),
-        "failed to start installer: {:?}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    // We return the path to the update helper program, because it will
-    // perform the final steps of the update process, copying the new binary,
-    // deleting the old one, and launching the new binary.
-    let helper_path = std::env::current_exe()?
-        .parent()
-        .context("No parent dir for Zed.exe")?
-        .join("tools")
-        .join("auto_update_helper.exe");
-    Ok(Some(helper_path))
-}
-
-pub async fn finalize_auto_update_on_quit() {
-    let Some(installer_path) = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|p| p.join("updates")))
-    else {
-        return;
-    };
-
-    // The installer will create a flag file after it finishes updating
-    let flag_file = installer_path.join("versions.txt");
-    if flag_file.exists()
-        && let Some(helper) = installer_path
-            .parent()
-            .map(|p| p.join("tools").join("auto_update_helper.exe"))
-    {
-        let mut command = util::command::new_command(helper);
-        command.arg("--launch");
-        command.arg("false");
-        if let Ok(mut cmd) = command.spawn() {
-            _ = cmd.status().await;
-        }
-    }
+#[cfg(windows)]
+fn install_motion(archive: &Path, package: motion_package::Package) -> Result<Option<PathBuf>> {
+    let root = motion_install::root()?;
+    let versions = root.join("versions");
+    std::fs::create_dir_all(&versions)?;
+    let stage = tempfile::tempdir_in(&versions)?;
+    package.extract(archive, stage.path())?;
+    motion_install::stage(&root, package.build, stage.path())?;
+    Ok(Some(root.join("zed.exe")))
 }
 
 #[cfg(test)]

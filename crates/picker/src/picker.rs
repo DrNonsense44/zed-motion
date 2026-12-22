@@ -125,6 +125,7 @@ fn default_shape_for_layout(hidden: shape::Centered, layout: preview::Layout) ->
 }
 
 pub struct Picker<D: PickerDelegate> {
+    motion_rows: ui::motion::RevealBatch,
     pub delegate: D,
     element_container: ElementContainer,
     head: Head,
@@ -620,6 +621,7 @@ impl<D: PickerDelegate> Picker<D> {
             size_bounds.min_results.width = width;
         }
         let mut this = Self {
+            motion_rows: Default::default(),
             delegate,
             head,
             element_container,
@@ -1380,7 +1382,8 @@ impl<D: PickerDelegate> Picker<D> {
             multi_select_active && selectable && item_with_checkbox.is_none();
         let focus_handle = self.focus_handle(cx);
 
-        div()
+        self.motion_rows
+            .row(div(), 0, ix, window, cx)
             .id(("item", ix))
             .when(selectable, |this| this.cursor_pointer())
             .when(use_fallback_indicator, |this| {

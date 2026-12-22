@@ -245,6 +245,46 @@ impl Render for TitleBar {
             }
         }
 
+        #[cfg(windows)]
+        {
+            let defaults = settings::MotionSettingsContent::default();
+            let opts = cx
+                .global::<SettingsStore>()
+                .merged_settings()
+                .theme
+                .motion
+                .as_ref()
+                .unwrap_or(&defaults);
+            let neon = cx.theme().name == "Neon CRT";
+            let active = opts.crt.unwrap_or(neon);
+            let fx = if active {
+                [
+                    opts.bloom.unwrap_or(0.35).clamp(0., 1.),
+                    opts.bloom_radius.unwrap_or(6.).clamp(0., 32.),
+                    opts.corner_radius.unwrap_or(32.).clamp(0., 96.),
+                    opts.vignette.unwrap_or(0.15).clamp(0., 1.),
+                    opts.chromatic_aberration
+                        .unwrap_or(if neon { 0.7 } else { 0. })
+                        .clamp(0., 4.),
+                    opts.scanlines
+                        .unwrap_or(if neon { 0.08 } else { 0. })
+                        .clamp(0., 0.6),
+                    if cx.reduce_motion() {
+                        0.
+                    } else {
+                        opts.persistence
+                            .unwrap_or(if neon { 0.12 } else { 0. })
+                            .clamp(0., 0.6)
+                    },
+                    opts.curvature
+                        .unwrap_or(if neon { 0.035 } else { 0. })
+                        .clamp(0., 0.12),
+                ]
+            } else {
+                [0.; 8]
+            };
+            gpui_d3d11::set_motion_effects(fx);
+        }
         let title_bar_settings = *TitleBarSettings::get_global(cx);
         let button_layout = title_bar_settings.button_layout;
         let is_git_enabled = ProjectSettings::get_global(cx).git.enabled.status;
@@ -345,6 +385,18 @@ impl Render for TitleBar {
                                     || cx.accessible_mode();
                                 title_bar.child(menu)
                             },
+                        )
+                        .child(
+                            h_flex()
+                                .mx_1()
+                                .px_1()
+                                .rounded_sm()
+                                .bg(cx.theme().colors().text_accent.opacity(0.10))
+                                .child(
+                                    Label::new("Motion")
+                                        .size(LabelSize::Small)
+                                        .color(Color::Accent),
+                                ),
                         )
                         .children(self.render_restricted_mode(cx))
                         .when(render_project_items, |title_bar| {

@@ -470,6 +470,13 @@ impl RenderOnce for Switch {
             (false, false) => 0.5,
         };
 
+        let travel = window.use_keyed_state((self.id.clone(), "motion"), cx, |_, _| {
+            crate::motion::Transition::default()
+        });
+        let progress =
+            travel
+                .read(cx)
+                .value(crate::motion::Motion::Switch(is_on), is_on, window, cx);
         let group_id = format!("switch_group_{:?}", self.id);
         let label = self.label;
         let aria_label = self.aria_label.or_else(|| label.clone());
@@ -536,7 +543,9 @@ impl RenderOnce for Switch {
                                     .size(DynamicSpacing::Base12.rems(cx))
                                     .rounded_full()
                                     .bg(thumb_color)
-                                    .opacity(thumb_opacity),
+                                    .opacity(thumb_opacity)
+                                    .relative()
+                                    .left(gpui::px(12. * (progress - if is_on { 1. } else { 0. }))),
                             ),
                     ),
             );

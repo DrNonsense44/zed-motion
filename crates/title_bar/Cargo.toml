@@ -78,3 +78,6 @@ settings = { workspace = true, features = ["test-support"] }
 theme_settings.workspace = true
 util = { workspace = true, features = ["test-support"] }
 workspace = { workspace = true, features = ["test-support"] }
+
+[target.'cfg(windows)'.dependencies.gpui_d3d11]
+path = "../motion_d3d"

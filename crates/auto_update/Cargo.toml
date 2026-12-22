@@ -35,6 +35,10 @@ zed_actions.workspace = true
 [target.'cfg(not(target_os = "windows"))'.dependencies]
 which.workspace = true
 
+[target.'cfg(target_os = "windows")'.dependencies]
+hex.workspace = true
+ring = "0.17"
+
 [dev-dependencies]
 ctor.workspace = true
 clock= { workspace = true, "features" = ["test-support"] }

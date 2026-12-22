@@ -171,11 +171,43 @@ impl TryFrom<&ThemeColor> for gpui::Rgba {
     }
 }
 
+#[with_fallible_options]
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize, JsonSchema, MergeFrom)]
+pub struct MotionSettingsContent {
+    pub enabled: Option<bool>,
+    pub speed: Option<f32>,
+    pub preset: Option<String>,
+    pub panels: Option<bool>,
+    pub modals: Option<bool>,
+    pub menus: Option<bool>,
+    pub notifications: Option<bool>,
+    pub tabs: Option<bool>,
+    pub tooltips: Option<bool>,
+    pub interactions: Option<bool>,
+    pub lists: Option<bool>,
+    pub windows: Option<bool>,
+    pub scrolling: Option<bool>,
+    pub typing: Option<bool>,
+    /// Enable CRT effects on any theme, or disable them on Neon CRT.
+    pub crt: Option<bool>,
+    /// Bloom strength, 0 to 1.
+    pub bloom: Option<f32>,
+    pub bloom_radius: Option<f32>,
+    /// CRT barrel distortion. Zero keeps straight edges, 0.035 emulates curved glass.
+    pub curvature: Option<f32>,
+    pub corner_radius: Option<f32>,
+    pub vignette: Option<f32>,
+    pub chromatic_aberration: Option<f32>,
+    pub scanlines: Option<f32>,
+    pub persistence: Option<f32>,
+}
+
 /// Settings for rendering text in UI and text buffers.
 
 #[with_fallible_options]
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize, JsonSchema, MergeFrom)]
 pub struct ThemeSettingsContent {
+    pub motion: Option<MotionSettingsContent>,
     /// The default font size for text in the UI.
     pub ui_font_size: Option<FontSize>,
     /// The name of a font to use for rendering in the UI.

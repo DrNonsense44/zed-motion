@@ -1577,7 +1577,14 @@ fn open_about_window(cx: &mut App) {
             } else {
                 ""
             };
-            let message: SharedString = format!("{release_channel_name} {version} {debug}").into();
+            let message: SharedString =
+                match (option_env!("MOTION_VERSION"), option_env!("MOTION_BUILD")) {
+                    (Some(motion), Some(build)) => {
+                        format!("Zed Motion {motion} · Zed {version} · Build {build}")
+                    }
+                    _ => format!("{release_channel_name} {version} {debug}"),
+                }
+                .into();
             let commit = AppCommitSha::try_global(cx)
                 .map(|sha| sha.full())
                 .filter(|commit| !commit.is_empty())

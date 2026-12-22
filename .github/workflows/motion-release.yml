@@ -1,0 +1,211 @@
+name: Motion release
+on:
+  schedule:
+    - cron: '21 */6 * * *'
+  push:
+    tags: ['motion-v*']
+    branches: ['motion-ci/**']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Promote and publish the tested build
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+concurrency:
+  group: motion-release-${{ startsWith(github.ref, 'refs/heads/motion-ci/') && github.ref || 'stable' }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      candidate: ${{ steps.merge.outputs.candidate }}
+      upstream: ${{ steps.merge.outputs.upstream }}
+      previous: ${{ steps.merge.outputs.previous }}
+      motion: ${{ steps.merge.outputs.motion }}
+      zed: ${{ steps.merge.outputs.zed }}
+    steps:
+      - name: Resolve latest stable release
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api repos/zed-industries/zed/releases/latest --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            current=$(gh api "repos/$GITHUB_REPOSITORY/commits/zed-stable" --jq .sha)
+            latest=$(gh api "repos/zed-industries/zed/commits/$tag" --jq .sha)
+            if [[ "$current" == "$latest" ]]; then
+              echo 'skip=true' >> "$GITHUB_OUTPUT"
+            fi
+          fi
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: steps.latest.outputs.skip != 'true'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Merge into detached candidate
+        id: merge
+        if: steps.latest.outputs.skip != 'true'
+        env:
+          STABLE: ${{ steps.latest.outputs.tag }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          python3 -B motion/test_sync.py
+          python3 -B motion/sync.py
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: steps.merge.outputs.candidate && steps.merge.outputs.candidate != github.sha
+        with:
+          name: candidate
+          path: candidate.bundle
+          if-no-files-found: error
+          retention-days: 3
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.candidate != ''
+    runs-on: windows-2022
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_RELEASE_DEBUG: 0
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+      MOTION_BUILD: ${{ github.run_id }}
+      MOTION_VERSION: ${{ needs.prepare.outputs.motion }}
+      CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: needs.prepare.outputs.candidate != github.sha
+        with:
+          name: candidate
+      - name: Check candidate and Motion resources
+        shell: bash
+        run: |
+          if [[ "$CANDIDATE" != "$GITHUB_SHA" ]]; then
+            git fetch ./candidate.bundle refs/heads/candidate
+            git switch --detach FETCH_HEAD
+          fi
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test -s assets/themes/neon/neon.json
+          test -s assets/fonts/motion/VCR_OSD_MONO_1.001.ttf
+          test -s assets/fonts/motion/vcrosdmonorusbyd.ttf
+          grep -q 'Neon CRT' assets/settings/initial_user_settings.json
+          grep -q 'gpui_d3d11 = { path = "crates/motion_d3d"' Cargo.toml
+          grep -q 'gpui_windows = { path = "crates/motion_windows"' Cargo.toml
+          rustup toolchain install --profile minimal --no-self-update
+          rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+      - name: Test Motion startup, signature verification and animations
+        shell: bash
+        run: |
+          cargo test --locked --manifest-path motion/checks/Cargo.toml
+          echo '#[path="crates/ui/src/motion/segment.rs"] mod segment;' | rustc --edition 2024 --test - -o test-motion.exe
+          ./test-motion.exe
+      - run: cargo build --locked --release -p zed --bin zed -p cli --bin cli
+      - name: Package and smoke-test installer
+        run: ./motion/package.ps1
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: windows
+          path: dist/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  promote:
+    needs: [prepare, build]
+    if: >-
+      (github.ref == 'refs/heads/motion' && (github.event_name == 'schedule' || inputs.publish))
+      || startsWith(github.ref, 'refs/tags/motion-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+      UPSTREAM: ${{ needs.prepare.outputs.upstream }}
+      PREVIOUS: ${{ needs.prepare.outputs.previous }}
+      MOTION: ${{ needs.prepare.outputs.motion }}
+      ZED: ${{ needs.prepare.outputs.zed }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: needs.prepare.outputs.candidate != github.sha
+        with:
+          name: candidate
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: windows
+          path: dist
+      - name: Verify tested tree and archive corresponding sources
+        run: |
+          if [[ "$CANDIDATE" != "$GITHUB_SHA" ]]; then
+            git fetch ./candidate.bundle refs/heads/candidate
+            test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          fi
+          git merge-base --is-ancestor "$GITHUB_SHA" "$CANDIDATE"
+          git merge-base --is-ancestor "$UPSTREAM" "$CANDIDATE"
+          git archive --prefix=zed-motion/ --format=tar.gz -o dist/source.tar.gz "$CANDIDATE"
+          printf 'Zed Motion %s · Zed %s · Build %s\n\n[Zed changes](https://github.com/zed-industries/zed/releases/tag/v%s)\n\n' "$MOTION" "$ZED" "$GITHUB_RUN_ID" "$ZED" > notes.md
+          git show "$CANDIDATE:release_notes.md" >> notes.md
+      - name: Sign release metadata
+        env:
+          SIGNING_KEY: ${{ secrets.MOTION_SIGNING_KEY }}
+        run: |
+          test -n "$SIGNING_KEY"
+          cd dist
+          sha256sum Motion.zip source.tar.gz Zed-Motion-Setup-*.exe > SHA256SUMS
+          jq -cn --argjson build "$GITHUB_RUN_ID" --arg zed "$ZED" --arg motion "$MOTION" \
+            --arg sha256 "$(sha256sum Motion.zip | cut -d' ' -f1)" \
+            '{build:$build,zed:$zed,motion:$motion,sha256:$sha256}' > ../manifest.json
+          openssl pkeyutl -sign -rawin -inkey <(printf '%s\n' "$SIGNING_KEY") -in ../manifest.json -out motion.signed
+          openssl pkeyutl -verify -rawin -pubin -inkey ../motion/public.pem -in ../manifest.json -sigfile motion.signed
+          cat ../manifest.json >> motion.signed
+          openssl pkeyutl -sign -rawin -inkey <(printf '%s\n' "$SIGNING_KEY") -in SHA256SUMS -out SHA256SUMS.sig
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: signed-release
+          path: |
+            dist/
+            notes.md
+          compression-level: 0
+          retention-days: 7
+      - name: Advance stable and Motion together
+        run: |
+          test "$(git ls-remote origin refs/heads/motion | cut -f1)" = "$GITHUB_SHA"
+          git push --atomic --force-with-lease="refs/heads/zed-stable:$PREVIOUS" origin \
+            "$UPSTREAM:refs/heads/zed-stable" "$CANDIDATE:refs/heads/motion"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-$GITHUB_RUN_ID" dist/* --draft -R "$GITHUB_REPOSITORY" --target "$CANDIDATE" \
+            --title "Zed Motion $MOTION · Zed $ZED · Build $GITHUB_RUN_ID" --notes-file notes.md
+          gh release edit "build-$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" --draft=false --latest
+
+  notify:
+    needs: [prepare, build, promote]
+    if: failure() && github.ref == 'refs/heads/motion'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Notify the fork owner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATUS: "merge: ${{ needs.prepare.result }}, build: ${{ needs.build.result }}, publication: ${{ needs.promote.result }}"
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/comments" \
+            -f body="@${GITHUB_REPOSITORY_OWNER} Motion update failed ($STATUS). [Logs]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"

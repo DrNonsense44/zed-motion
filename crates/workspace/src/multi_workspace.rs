@@ -2274,7 +2274,7 @@ impl Render for MultiWorkspace {
             bottom_left: has_status_bar || left_sidebar.is_some(),
         };
 
-        client_side_decorations_with_rounded_corners(
+        let content = client_side_decorations_with_rounded_corners(
             root.key_context(workspace_key_context)
                 .relative()
                 .size_full()
@@ -2392,11 +2392,15 @@ impl Render for MultiWorkspace {
                 .children(self.sidebar_overlay.as_ref().map(|view| {
                     deferred(div().absolute().size_full().inset_0().occlude().child(
                         v_flex().h(px(0.0)).top_20().items_center().child(
-                            h_flex().occlude().child(view.clone()).on_mouse_down(
-                                MouseButton::Left,
-                                |_, _, cx| {
-                                    cx.stop_propagation();
-                                },
+                            ui::motion::Motion::Modal.enter(
+                                h_flex().occlude().child(view.clone()).on_mouse_down(
+                                    MouseButton::Left,
+                                    |_, _, cx| {
+                                        cx.stop_propagation();
+                                    },
+                                ),
+                                "sidebar-overlay",
+                                cx,
                             ),
                         ),
                     ))
@@ -2411,6 +2415,7 @@ impl Render for MultiWorkspace {
             rounded_corners,
             window,
             cx,
-        )
+        );
+        ui::motion::Motion::Window.enter(div().size_full().child(content), "motion-window", cx)
     }
 }

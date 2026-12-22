@@ -527,6 +527,28 @@ impl Editor {
                     )
                 }
             }
+            if this.mode.is_full()
+                && !has_multiple_selections
+                && text.chars().count() == 1
+                && !text.trim().is_empty()
+                && ui::motion::Motion::Typing.duration(cx).is_some()
+            {
+                let head = this.selections.newest_display(&map).head();
+                if let Some(column) = head.column().checked_sub(text.len() as u32) {
+                    this.motion_keys
+                        .retain(|(_, t)| t.elapsed().as_millis() < 240);
+                    if this.motion_keys.len() >= 8 {
+                        this.motion_keys.remove(0);
+                    }
+                    this.motion_keys.push((
+                        DisplayPoint::new(head.row(), column),
+                        std::time::Instant::now(),
+                    ));
+                    // Input runs outside GPUI's paint stack. Schedule the first
+                    // redraw through the editor, then animate from paint_lines.
+                    cx.notify();
+                }
+            }
             this.trigger_completion_on_input(&text, trigger_in_words, window, cx);
             refresh_linked_ranges(this, window, cx);
             this.refresh_edit_prediction(

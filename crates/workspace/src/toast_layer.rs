@@ -7,7 +7,7 @@ use gpui::{
     AnyView, DismissEvent, Entity, EntityId, FocusHandle, ManagedView, MouseButton, Subscription,
     Task,
 };
-use ui::{animation::DefaultAnimations, prelude::*};
+use ui::prelude::*;
 use zed_actions::toast;
 
 use crate::Workspace;
@@ -96,6 +96,7 @@ struct DismissTimer {
 }
 
 pub struct ToastLayer {
+    presence: ui::motion::Presence,
     active_toast: Option<ActiveToast>,
     duration_remaining: Option<Duration>,
     dismiss_timer: Option<DismissTimer>,
@@ -110,6 +111,7 @@ impl Default for ToastLayer {
 impl ToastLayer {
     pub fn new() -> Self {
         Self {
+            presence: Default::default(),
             active_toast: None,
             duration_remaining: None,
             dismiss_timer: None,
@@ -211,45 +213,60 @@ impl ToastLayer {
 }
 
 impl Render for ToastLayer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(active_toast) = &self.active_toast else {
-            return div();
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some((view, progress)) = self.presence.frame(
+            ui::motion::Motion::Toast,
+            self.active_toast.as_ref().map(|active| active.toast.view()),
+            window,
+            cx,
+        ) else {
+            return div().into_any_element();
         };
-
-        div().absolute().size_full().bottom_0().left_0().child(
-            v_flex()
-                .id(("toast-layer-container", active_toast.id))
-                .absolute()
-                .w_full()
-                .bottom(px(0.))
-                .flex()
-                .flex_col()
-                .items_center()
-                .track_focus(&active_toast.focus_handle)
+        let container = v_flex()
+            .absolute()
+            .w_full()
+            .bottom(px(-26. * (1. - progress)))
+            .opacity(progress.clamp(0., 1.))
+            .items_center();
+        let Some(active_toast) = &self.active_toast else {
+            return container
                 .child(
-                    h_flex()
-                        .id("active-toast-container")
-                        .occlude()
-                        .on_hover(cx.listener(|this, hover_start, _window, cx| {
-                            if *hover_start {
-                                this.pause_dismiss_timer();
-                            } else {
-                                this.restart_dismiss_timer(cx);
-                            }
-                            cx.stop_propagation();
-                        }))
-                        .on_click(|_, _, cx| {
-                            cx.stop_propagation();
-                        })
-                        .on_mouse_down(
-                            MouseButton::Middle,
-                            cx.listener(|this, _, _, cx| {
-                                this.hide_toast(cx);
-                            }),
-                        )
-                        .child(active_toast.toast.view()),
+                    div()
+                        .relative()
+                        .child(view)
+                        .child(div().absolute().inset_0().occlude()),
                 )
-                .animate_in(AnimationDirection::FromBottom, true),
-        )
+                .into_any_element();
+        };
+        container
+            .id(("toast-layer-container", active_toast.id))
+            .flex()
+            .flex_col()
+            .items_center()
+            .track_focus(&active_toast.focus_handle)
+            .child(
+                h_flex()
+                    .id("active-toast-container")
+                    .occlude()
+                    .on_hover(cx.listener(|this, hover_start, _window, cx| {
+                        if *hover_start {
+                            this.pause_dismiss_timer();
+                        } else {
+                            this.restart_dismiss_timer(cx);
+                        }
+                        cx.stop_propagation();
+                    }))
+                    .on_click(|_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(|this, _, _, cx| {
+                            this.hide_toast(cx);
+                        }),
+                    )
+                    .child(view),
+            )
+            .into_any_element()
     }
 }

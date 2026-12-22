@@ -1,4 +1,15 @@
-# Zed
+> [!IMPORTANT]
+> Remove this line to confirm you've reviewed this PR before submitting.
+
+# Zed Motion
+
+An unofficial Windows x64 fork of [Zed](https://github.com/zed-industries/zed) with smooth scrolling, animated panels, tabs and menus, and the Neon CRT theme.
+
+[Motion releases](https://github.com/DrNonsense44/zed-motion/releases) · [Settings and installation](motion/README.md)
+
+The `motion` branch contains the editor and all Motion changes. `zed-stable` tracks the upstream stable version used for the last successful merge.
+
+## Upstream Zed
 
 [![Zed](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/zed-industries/zed/main/assets/badge/v0.json)](https://zed.dev)
 [![CI](https://github.com/zed-industries/zed/actions/workflows/run_tests.yml/badge.svg)](https://github.com/zed-industries/zed/actions/workflows/run_tests.yml)

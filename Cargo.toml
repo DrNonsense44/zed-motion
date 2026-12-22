@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/motion_d3d",
+    "crates/motion_windows",
     "crates/acp_thread",
     "crates/acp_tools",
     "crates/action_log",
@@ -1050,3 +1052,7 @@ nonminimal_bool = "allow"
 # this workspace on purpose.
 [workspace.metadata.dylint]
 libraries = [{ path = "tooling/lints" }]
+
+[patch."https://github.com/zed-industries/gpui"]
+gpui_d3d11 = { path = "crates/motion_d3d" }
+gpui_windows = { path = "crates/motion_windows" }

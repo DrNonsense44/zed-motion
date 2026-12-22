@@ -125,7 +125,7 @@ impl RenderOnce for Banner {
             banner = banner.px_2().child(icon_and_child);
         }
 
-        banner
+        crate::motion::Motion::Toast.enter(banner, "banner-motion", cx)
     }
 }
 

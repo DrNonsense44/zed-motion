@@ -326,7 +326,7 @@ impl EditorElement {
             }
         })?;
 
-        let mut element = self.editor.read_with(cx, |editor, _| {
+        let mut element = self.editor.read_with(cx, |editor, cx| {
             let mouse_context_menu = editor.mouse_context_menu.as_ref()?;
             let context_menu = mouse_context_menu.context_menu.clone();
 
@@ -334,7 +334,11 @@ impl EditorElement {
                 deferred(
                     anchored()
                         .position(position)
-                        .child(context_menu)
+                        .child(ui::motion::Motion::Menu.enter(
+                            gpui::div().child(context_menu),
+                            "mouse-menu-motion",
+                            cx,
+                        ))
                         .anchor(gpui::Anchor::TopLeft)
                         .snap_to_window_with_margin(px(8.)),
                 )
@@ -557,7 +561,18 @@ impl EditorElement {
                             }
 
                             if scroll_position != current_scroll_position {
-                                editor.scroll(scroll_position, window, cx);
+                                if matches!(event.delta, gpui::ScrollDelta::Lines(_)) {
+                                    editor.scroll_wheel_lines(
+                                        current_scroll_position,
+                                        scroll_position,
+                                        position_map.scroll_max,
+                                        window,
+                                        cx,
+                                    );
+                                } else {
+                                    editor.wheel_motion = None;
+                                    editor.scroll(scroll_position, window, cx);
+                                }
                                 cx.stop_propagation();
                             }
                         });

@@ -213,7 +213,7 @@ where
     let ui_font = theme::theme_settings(app).ui_font(app).clone();
 
     // padding to avoid tooltip appearing right below the mouse cursor
-    div().pl_2().pt_2p5().child(
+    let tooltip = div().pl_2().pt_2p5().child(
         v_flex()
             .elevation_2(app)
             .font(ui_font)
@@ -222,7 +222,8 @@ where
             .py_1()
             .px_2()
             .map(|el| f(el, cx)),
-    )
+    );
+    crate::motion::Motion::Hint.enter(tooltip, "hint-motion", (*cx).borrow())
 }
 
 pub struct LinkPreview {

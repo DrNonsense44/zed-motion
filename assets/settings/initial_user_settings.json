@@ -7,11 +7,28 @@
 // custom settings, run `zed: open default settings` from the
 // command palette (cmd-shift-p / ctrl-shift-p)
 {
-  "ui_font_size": 16,
-  "buffer_font_size": 15,
+  "icon_theme": "Catppuccin Frappé",
+  "agent_buffer_font_family": "VCROSDMonoRUSbyD",
+  "ui_font_family": "VCROSDMonoRUSbyD",
+  "buffer_font_family": "VCR OSD Mono",
+  "ui_font_size": 20,
+  "buffer_font_size": 20,
   "theme": {
     "mode": "system",
-    "light": "One Light",
-    "dark": "One Dark",
+    "light": "Gruvbox Light",
+    "dark": "Neon CRT"
   },
+  "terminal": {
+    "font_size": 22
+  },
+  "status_bar": {
+    "experimental.show": false
+  },
+  "minimap": {
+    "show": "never"
+  },
+  "motion": {
+    "corner_radius": 4,
+    "curvature": 0.015
+  }
 }

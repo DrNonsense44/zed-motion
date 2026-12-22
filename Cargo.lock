@@ -1406,11 +1406,13 @@ dependencies = [
  "futures 0.3.34",
  "futures-lite 2.6.1",
  "gpui",
+ "hex",
  "http_client",
  "log",
  "parking_lot",
  "paths",
  "release_channel",
+ "ring",
  "semver",
  "serde",
  "serde_json",
@@ -7538,7 +7540,6 @@ dependencies = [
 [[package]]
 name = "gpui_d3d11"
 version = "0.1.0"
-source = "git+https://github.com/zed-industries/gpui?rev=72729192efec27c9f1072f5fba3c272dc38ee2fa#72729192efec27c9f1072f5fba3c272dc38ee2fa"
 dependencies = [
  "anyhow",
  "etagere",
@@ -7775,7 +7776,6 @@ dependencies = [
 [[package]]
 name = "gpui_windows"
 version = "0.1.0"
-source = "git+https://github.com/zed-industries/gpui?rev=72729192efec27c9f1072f5fba3c272dc38ee2fa#72729192efec27c9f1072f5fba3c272dc38ee2fa"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -18958,6 +18958,7 @@ dependencies = [
  "fs",
  "git_ui_core",
  "gpui",
+ "gpui_d3d11",
  "icons",
  "livekit_client",
  "path",

@@ -31,6 +31,7 @@ pub enum TabCloseSide {
 
 #[derive(IntoElement, RegisterComponent)]
 pub struct Tab {
+    motion_id: ElementId,
     div: Stateful<Div>,
     selected: bool,
     position: TabPosition,
@@ -44,6 +45,7 @@ impl Tab {
     pub fn new(id: impl Into<ElementId>) -> Self {
         let id = id.into();
         Self {
+            motion_id: id.clone(),
             div: div()
                 .id(id.clone())
                 .debug_selector(|| format!("TAB-{}", id)),
@@ -108,7 +110,14 @@ impl ParentElement for Tab {
 
 impl RenderOnce for Tab {
     #[allow(refining_impl_trait)]
-    fn render(self, _: &mut Window, cx: &mut App) -> Stateful<Div> {
+    fn render(self, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+        let selection = window.use_keyed_state((self.motion_id, "tab-selection"), cx, |_, _| {
+            crate::motion::Transition::default()
+        });
+        let progress =
+            selection
+                .read(cx)
+                .value(crate::motion::Motion::Tab, self.selected, window, cx);
         let (text_color, tab_bg, _tab_hover_bg, _tab_active_bg) = match self.selected {
             false => (
                 cx.theme().colors().text_muted,
@@ -143,7 +152,14 @@ impl RenderOnce for Tab {
 
         self.div
             .h(Tab::container_height(cx))
-            .bg(tab_bg)
+            .bg(if progress > 0. && progress < 1. {
+                cx.theme()
+                    .colors()
+                    .tab_inactive_background
+                    .blend(cx.theme().colors().tab_active_background.opacity(progress))
+            } else {
+                tab_bg
+            })
             .border_color(cx.theme().colors().border)
             .map(|this| match self.position {
                 TabPosition::First => {
@@ -166,16 +182,20 @@ impl RenderOnce for Tab {
             })
             .cursor_pointer()
             .child(
-                h_flex()
-                    .group("")
-                    .relative()
-                    .h(Tab::content_height(cx))
-                    .px(DynamicSpacing::Base04.px(cx))
-                    .gap(DynamicSpacing::Base04.rems(cx))
-                    .text_color(text_color)
-                    .child(start_slot)
-                    .children(self.children)
-                    .child(end_slot),
+                crate::motion::Motion::Tab.enter(
+                    h_flex()
+                        .group("")
+                        .relative()
+                        .h(Tab::content_height(cx))
+                        .px(DynamicSpacing::Base04.px(cx))
+                        .gap(DynamicSpacing::Base04.rems(cx))
+                        .text_color(text_color)
+                        .child(start_slot)
+                        .children(self.children)
+                        .child(end_slot),
+                    "tab-motion",
+                    cx,
+                ),
             )
     }
 }

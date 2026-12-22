@@ -4616,12 +4616,15 @@ impl Render for Pane {
                     })
                     .map(|div| {
                         if let Some(item) = self.active_item() {
-                            div.id("pane_placeholder")
+                            let view = item.to_any_view();
+                            ui::motion::Motion::Content
+                                .surface(div, ("pane-motion", view.entity_id()), window, cx)
+                                .id("pane_placeholder")
                                 .v_flex()
                                 .size_full()
                                 .overflow_hidden()
                                 .child(self.toolbar.clone())
-                                .child(item.to_any_view())
+                                .child(view)
                         } else {
                             let placeholder = div
                                 .id("pane_placeholder")

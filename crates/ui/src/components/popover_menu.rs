@@ -318,6 +318,7 @@ fn show_menu<M: ManagedView>(
 }
 
 pub struct PopoverMenuElementState<M> {
+    presence: Rc<RefCell<crate::motion::Presence>>,
     menu: Rc<RefCell<Option<Entity<M>>>>,
     child_bounds: Option<Bounds<Pixels>>,
 }
@@ -325,6 +326,7 @@ pub struct PopoverMenuElementState<M> {
 impl<M> Clone for PopoverMenuElementState<M> {
     fn clone(&self) -> Self {
         Self {
+            presence: self.presence.clone(),
             menu: Rc::clone(&self.menu),
             child_bounds: self.child_bounds,
         }
@@ -334,6 +336,7 @@ impl<M> Clone for PopoverMenuElementState<M> {
 impl<M> Default for PopoverMenuElementState<M> {
     fn default() -> Self {
         Self {
+            presence: Default::default(),
             menu: Rc::default(),
             child_bounds: None,
         }
@@ -372,7 +375,15 @@ impl<M: ManagedView> Element for PopoverMenu<M> {
                 let element_state = element_state.unwrap_or_default();
                 let mut menu_layout_id = None;
 
-                let menu_element = element_state.menu.borrow_mut().as_mut().map(|menu| {
+                let current = element_state.menu.borrow().clone().map(AnyView::from);
+                let closing = current.is_none();
+                let frame = element_state.presence.borrow_mut().frame(
+                    crate::motion::Motion::Menu,
+                    current,
+                    window,
+                    cx,
+                );
+                let menu_element = frame.map(|(menu, progress)| {
                     let offset = self.resolved_offset(window);
                     let anchored = anchored()
                         .snap_to_window_with_margin(px(8.))
@@ -385,9 +396,21 @@ impl<M: ManagedView> Element for PopoverMenu<M> {
                             .offset(offset + offset),
                         None => anchored.offset(offset),
                     };
-                    let mut element = deferred(anchored.child(div().occlude().child(menu.clone())))
-                        .with_priority(1)
-                        .into_any();
+                    let mut element = deferred(
+                        anchored.child(
+                            div()
+                                .occlude()
+                                .relative()
+                                .top(px(-12. * (1. - progress)))
+                                .opacity(progress.clamp(0., 1.))
+                                .child(menu)
+                                .when(closing, |container| {
+                                    container.child(div().absolute().inset_0().occlude())
+                                }),
+                        ),
+                    )
+                    .with_priority(1)
+                    .into_any();
 
                     menu_layout_id = Some(element.request_layout(window, cx));
                     element
@@ -484,7 +507,9 @@ impl<M: ManagedView> Element for PopoverMenu<M> {
         if let Some(mut menu) = request_layout.menu_element.take() {
             menu.paint(window, cx);
 
-            if let Some(child_hitbox) = *child_hitbox {
+            if let Some(child_hitbox) = *child_hitbox
+                && request_layout.menu_handle.borrow().is_some()
+            {
                 let menu_handle = request_layout.menu_handle.clone();
                 // Mouse-downing outside the menu dismisses it, so we don't
                 // want a click on the toggle to re-open it.

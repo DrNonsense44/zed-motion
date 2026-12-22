@@ -7091,7 +7091,7 @@ impl Workspace {
         {
             return;
         }
-        window.set_window_title(&title);
+        window.set_window_title(&format!("{title} - Zed Motion"));
         SystemWindowTabController::update_tab_title(
             cx,
             window.window_handle().window_id(),
@@ -7275,11 +7275,13 @@ impl Workspace {
                     .flex_col()
                     .justify_end()
                     .gap_2()
-                    .children(
-                        self.notifications
-                            .iter()
-                            .map(|(_, notification)| notification.clone().into_any_element()),
-                    ),
+                    .children(self.notifications.iter().map(|(_, notification)| {
+                        ui::motion::Motion::Toast.enter(
+                            div().child(notification.clone()),
+                            ("toast-motion", notification.entity_id()),
+                            _cx,
+                        )
+                    })),
             )
         }
     }
@@ -9155,7 +9157,30 @@ impl Workspace {
         // included in the element tree so its focus handle remains mounted — without
         // this, toggle_panel_focus cannot focus the panel when the dock is closed.
         let dock = dock.read(cx);
-        if let Some(panel) = dock.visible_panel() {
+        let progress = dock.motion.value(
+            match position {
+                DockPosition::Left => ui::motion::Motion::Left,
+                DockPosition::Right => ui::motion::Motion::Right,
+                DockPosition::Bottom => ui::motion::Motion::Bottom,
+            },
+            dock_is_open,
+            window,
+            cx,
+        );
+        if progress > 0.
+            && let Some(panel) = dock.active_panel()
+        {
+            if !dock_is_open {
+                container = container.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .overflow_hidden()
+                        .opacity(progress)
+                        .child(panel.to_any())
+                        .child(div().absolute().inset_0().occlude()),
+                );
+            }
             let size_state = dock.stored_panel_size_state(panel.as_ref());
             let min_size = panel.min_size(window, cx);
             if position.axis() == Axis::Horizontal {
@@ -9170,14 +9195,14 @@ impl Workspace {
                 if let Some(grow) = flex_grow {
                     let grow = (grow / self.center_full_height_column_count()).max(0.001);
                     let style = container.style();
-                    style.flex_grow = Some(grow);
+                    style.flex_grow = Some(grow * progress);
                     style.flex_shrink = Some(1.0);
                     style.flex_basis = Some(relative(0.).into());
                 } else {
                     let size = size_state
                         .and_then(|state| state.size)
                         .unwrap_or_else(|| panel.default_size(window, cx));
-                    container = container.w(size);
+                    container = container.w(size * progress);
                     // Allow the fixed-width dock to shrink when there isn't
                     // enough space (e.g. when the sidebar is open). The
                     // stored size is preserved so the dock expands back
@@ -9186,13 +9211,13 @@ impl Workspace {
                     style.flex_shrink = Some(1.0);
                 }
                 if let Some(min) = min_size {
-                    container = container.min_w(min);
+                    container = container.min_w(min * progress);
                 }
             } else {
                 let size = size_state
                     .and_then(|state| state.size)
                     .unwrap_or_else(|| panel.default_size(window, cx));
-                container = container.h(size);
+                container = container.h(size * progress);
             }
         }
 

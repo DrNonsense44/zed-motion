@@ -90,14 +90,30 @@ impl VisibleOnHover for Disclosure {
 }
 
 impl RenderOnce for Disclosure {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let turn = if matches!(self.closed_icon, IconName::ChevronRight)
+            && matches!(self.opened_icon, IconName::ChevronDown)
+        {
+            let state =
+                window.use_keyed_state((self.id.clone(), "disclosure-motion"), cx, |_, _| {
+                    crate::motion::Transition::default()
+                });
+            let progress =
+                state
+                    .read(cx)
+                    .value(crate::motion::Motion::Disclosure, self.is_open, window, cx);
+            Some(progress * 0.25)
+        } else {
+            None
+        };
         IconButton::new(
             self.id,
-            match self.is_open {
+            match self.is_open && turn.is_none() {
                 true => self.opened_icon,
                 false => self.closed_icon,
             },
         )
+        .with_turn(turn)
         .icon_color(Color::Muted)
         .icon_size(IconSize::Small)
         .aria_label(if self.is_open { "Collapse" } else { "Expand" })

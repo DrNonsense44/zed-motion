@@ -985,6 +985,7 @@ pub struct Editor {
     /// Whenever you want to modify the scroll position of the editor, you should
     /// usually use the existing available APIs as opposed to directly interacting
     /// with the scroll manager.
+    wheel_motion: Option<scroll::WheelMotion>,
     pub scroll_manager: ScrollManager,
     /// When inline assist editors are linked, they all render cursors because
     /// typing enters text into each of them, even the ones that aren't focused.
@@ -1086,6 +1087,7 @@ pub struct Editor {
     collapse_matches: bool,
     autoindent_mode: Option<AutoindentMode>,
     workspace: Option<(WeakEntity<Workspace>, Option<WorkspaceId>)>,
+    motion_keys: Vec<(DisplayPoint, std::time::Instant)>,
     input_enabled: bool,
     expects_character_input: bool,
     use_modal_editing: bool,
@@ -2376,6 +2378,7 @@ impl Editor {
             display_map: display_map.clone(),
             placeholder_display_map: None,
             selections,
+            wheel_motion: None,
             scroll_manager: ScrollManager::new(cx),
             columnar_selection_state: None,
             add_selections_state: None,
@@ -2471,6 +2474,7 @@ impl Editor {
             autoindent_mode: Some(AutoindentMode::EachLine),
             collapse_matches: false,
             workspace: None,
+            motion_keys: Vec::new(),
             input_enabled: !is_minimap,
             expects_character_input: !is_minimap,
             use_modal_editing: full_mode,

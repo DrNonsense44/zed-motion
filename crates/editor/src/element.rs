@@ -4464,9 +4464,17 @@ impl EditorElement {
         cx: &mut App,
     ) -> Option<AnyElement> {
         let max_height_in_lines = ((height - POPOVER_Y_PADDING) / line_height).floor() as u32;
-        self.editor.update(cx, |editor, cx| {
-            editor.render_context_menu(max_height_in_lines, window, cx)
-        })
+        self.editor
+            .update(cx, |editor, cx| {
+                editor.render_context_menu(max_height_in_lines, window, cx)
+            })
+            .map(|menu| {
+                ui::motion::Motion::Hint.enter(
+                    div().child(menu),
+                    ("completion-motion", self.editor.entity_id()),
+                    cx,
+                )
+            })
     }
 
     fn render_context_menu_aside(
@@ -6122,6 +6130,20 @@ impl EditorElement {
             .language_settings(cx)
             .show_whitespaces;
 
+        let keys = &self.editor.read(cx).motion_keys;
+        let mut pulses = SmallVec::<[(DisplayPoint, f32); 4]>::new();
+        if keys
+            .last()
+            .is_some_and(|(_, t)| t.elapsed().as_millis() < 900)
+            && let Some(duration) = ui::motion::Motion::Typing.duration(cx)
+        {
+            for &(pos, t) in keys {
+                let phase = t.elapsed().as_secs_f32() / duration.as_secs_f32();
+                if phase < 1. {
+                    pulses.push((pos, phase));
+                }
+            }
+        }
         for (ix, line_with_invisibles) in layout.position_map.line_layouts.iter().enumerate() {
             let row = DisplayRow(layout.visible_display_row_range.start.0 + ix as u32);
             line_with_invisibles.draw(
@@ -6132,7 +6154,64 @@ impl EditorElement {
                 invisible_display_ranges,
                 window,
                 cx,
-            )
+            );
+            for &(pos, phase) in &pulses {
+                if pos.row() != row {
+                    continue;
+                }
+                let mut column = pos.column() as usize;
+                let mut x = line_with_invisibles
+                    .alignment_offset(layout.text_align, layout.content_width)
+                    - Pixels::from(layout.position_map.scroll_pixel_position.x);
+                for fragment in &line_with_invisibles.fragments {
+                    match fragment {
+                        LineFragment::Text(line) if column < line.len() => {
+                            let height = layout.position_map.line_height;
+                            let y = height
+                                * (row.as_f64() - layout.position_map.scroll_position.y) as f32
+                                + (height + line.ascent - line.descent) * 0.5;
+                            let pulse = (1. - phase) * (phase * 5.).cos();
+                            for run in &line.runs {
+                                if let Some(g) =
+                                    run.glyphs.iter().find(|g| g.index == column && !g.is_emoji)
+                                {
+                                    let origin = layout.content_origin + point(x, y) + g.position
+                                        - point(
+                                            line.font_size * (0.065 * pulse),
+                                            height * (0.07 * pulse),
+                                        );
+                                    window
+                                        .paint_glyph(
+                                            origin,
+                                            run.font_id,
+                                            g.id,
+                                            line.font_size * (1. + 0.19 * pulse),
+                                            cx.theme()
+                                                .colors()
+                                                .text_accent
+                                                .opacity(0.82 * (1. - phase)),
+                                        )
+                                        .log_err();
+                                    window.request_animation_frame();
+                                    break;
+                                }
+                            }
+                            break;
+                        }
+                        LineFragment::Text(line) => {
+                            column -= line.len();
+                            x += line.width;
+                        }
+                        LineFragment::Element { len, size, .. } => {
+                            if column < *len {
+                                break;
+                            }
+                            column -= *len;
+                            x += size.width;
+                        }
+                    }
+                }
+            }
         }
 
         for line_element in &mut layout.line_elements {
@@ -7643,6 +7722,7 @@ impl LineWithInvisibles {
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<Self> {
+        let motion_palette = cx.theme().name == "Neon CRT" && editor_mode.is_full();
         let text_style = &editor_style.text;
         let mut layouts = Vec::with_capacity(max_line_count);
         let mut fragments: SmallVec<[LineFragment; 1]> = SmallVec::new();
@@ -7840,10 +7920,33 @@ impl LineWithInvisibles {
                             continue;
                         }
 
+                        // Some grammars classify print as a normal call instead of a builtin.
+                        let color = if motion_palette
+                            && !highlighted_chunk.is_inlay
+                            && matches!(
+                                line_chunk.trim(),
+                                "print"
+                                    | "println"
+                                    | "print!"
+                                    | "println!"
+                                    | "printf"
+                                    | "import"
+                                    | "from"
+                                    | "use"
+                                    | "require"
+                            )
+                            && (text_style.color == gpui::Hsla::from(gpui::rgb(0xfe8019))
+                                || text_style.color == gpui::Hsla::from(gpui::rgb(0xfb4833))
+                                || text_style.color == gpui::Hsla::from(gpui::rgb(0xebdbb2)))
+                        {
+                            gpui::rgb(0xfb4934).into()
+                        } else {
+                            text_style.color
+                        };
                         styles.push(TextRun {
                             len: line_chunk.len(),
                             font: text_style.font(),
-                            color: text_style.color,
+                            color,
                             background_color: text_style.background_color,
                             underline: text_style.underline,
                             strikethrough: text_style.strikethrough,

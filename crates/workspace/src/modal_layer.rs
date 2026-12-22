@@ -100,6 +100,7 @@ pub struct ActiveModal {
 }
 
 pub struct ModalLayer {
+    presence: ui::motion::Presence,
     active_modal: Option<ActiveModal>,
     // Kept alive (hidden) rather than dropped on dismissal so `ReopenLastPicker`
     // can reveal it again with its exact prior state. Left intact across
@@ -126,6 +127,7 @@ impl Default for ModalLayer {
 impl ModalLayer {
     pub fn new() -> Self {
         Self {
+            presence: Default::default(),
             active_modal: None,
             stashed_modal: None,
             reveal_stash_when_free: false,
@@ -277,11 +279,30 @@ impl ModalLayer {
 }
 
 impl Render for ModalLayer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(active_modal) = &self.active_modal else {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some((view, progress)) = self.presence.frame(
+            ui::motion::Motion::Modal,
+            self.active_modal.as_ref().map(|active| active.modal.view()),
+            window,
+            cx,
+        ) else {
             return div().into_any_element();
         };
-
+        let content = h_flex()
+            .relative()
+            .top(px(-24. * (1. - progress)))
+            .opacity(progress.clamp(0., 1.))
+            .child(view);
+        let Some(active_modal) = &self.active_modal else {
+            return v_flex()
+                .absolute()
+                .w_full()
+                .h(px(0.))
+                .top_20()
+                .items_center()
+                .child(content.child(div().absolute().inset_0().occlude()))
+                .into_any_element();
+        };
         div()
             .absolute()
             .size_full()
@@ -289,7 +310,7 @@ impl Render for ModalLayer {
             .occlude()
             .when(active_modal.modal.fade_out_background(cx), |this| {
                 let mut background = cx.theme().colors().elevated_surface_background;
-                background.fade_out(0.2);
+                background.fade_out(1. - 0.8 * progress.clamp(0., 1.));
                 this.bg(background)
             })
             .on_mouse_down(
@@ -305,9 +326,8 @@ impl Render for ModalLayer {
                     .items_center()
                     .track_focus(&active_modal.focus_handle)
                     .child(
-                        h_flex()
+                        content
                             .occlude()
-                            .child(active_modal.modal.view())
                             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                 cx.stop_propagation();
                             }),

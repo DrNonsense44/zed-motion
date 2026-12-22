@@ -755,7 +755,7 @@ impl ParentElement for ButtonLike {
 }
 
 impl RenderOnce for ButtonLike {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = self
             .selected_style
             .filter(|_| self.selected)
@@ -837,8 +837,41 @@ impl RenderOnce for ButtonLike {
                 let hover_background = self.hover_background.unwrap_or(hovered_style.background);
                 let focus_color = |refinement: StyleRefinement| refinement.bg(hover_background);
 
+                let motion = crate::motion::Motion::Hover;
                 this.cursor(self.cursor_style)
-                    .hover(focus_color)
+                    .map(|button| {
+                        if motion.duration(cx).is_none() {
+                            return button.hover(focus_color);
+                        }
+                        let state = window.use_keyed_state(
+                            (self.id.clone(), "button-hover-motion"),
+                            cx,
+                            |_, _| {
+                                (
+                                    std::cell::Cell::new(false),
+                                    crate::motion::Transition::default(),
+                                )
+                            },
+                        );
+                        let (hovered, transition) = state.read(cx);
+                        let progress = transition.value(motion, hovered.get(), window, cx);
+                        let base = self.background.unwrap_or(enabled_style.background);
+                        let color = if progress == 1. {
+                            hover_background
+                        } else if progress == 0. {
+                            base
+                        } else if base.a == 0. {
+                            hover_background.opacity(progress)
+                        } else {
+                            base.blend(hover_background.opacity(progress))
+                        };
+                        let owner = window.current_view();
+                        button.bg(color).on_hover(move |hovered, _, cx| {
+                            if state.read(cx).0.replace(*hovered) != *hovered {
+                                cx.notify(owner);
+                            }
+                        })
+                    })
                     .map(|this| {
                         if is_outlined {
                             this.focus_visible(|s| {

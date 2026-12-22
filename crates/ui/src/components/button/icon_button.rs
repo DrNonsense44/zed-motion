@@ -19,6 +19,7 @@ pub struct IconButton {
     base: ButtonLike,
     shape: IconButtonShape,
     icon: IconName,
+    turn: Option<f32>,
     icon_size: IconSize,
     icon_color: Color,
     hover_color: Option<Color>,
@@ -31,11 +32,17 @@ pub struct IconButton {
 }
 
 impl IconButton {
+    pub(crate) fn with_turn(mut self, turn: Option<f32>) -> Self {
+        self.turn = turn;
+        self
+    }
+
     pub fn new(id: impl Into<ElementId>, icon: IconName) -> Self {
         let mut this = Self {
             base: ButtonLike::new(id),
             shape: IconButtonShape::Wide,
             icon,
+            turn: None,
             icon_size: IconSize::default(),
             icon_color: Color::Default,
             hover_color: None,
@@ -284,7 +291,11 @@ impl RenderOnce for IconButton {
         let icon_element = Icon::new(icon)
             .size(self.icon_size)
             .color(icon_color)
-            .group_hover_color(hover_color);
+            .group_hover_color(hover_color)
+            .when_some(self.turn, |icon, turn| {
+                use crate::traits::transformable::Transformable;
+                icon.transform(gpui::Transformation::rotate(gpui::percentage(turn)))
+            });
 
         self.base
             .map(|this| match self.shape {

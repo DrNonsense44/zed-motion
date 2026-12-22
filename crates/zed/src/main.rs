@@ -223,7 +223,36 @@ fn main() {
     #[cfg(unix)]
     util::prevent_root_execution();
 
+    #[cfg(windows)]
+    let motion_profile = if std::env::args_os().skip(1).any(|arg| {
+        matches!(
+            arg.to_str(),
+            Some(
+                "--crash-handler"
+                    | "--printenv"
+                    | "--help"
+                    | "--record-etw-trace"
+                    | "--dump-all-actions"
+            )
+        )
+    }) {
+        None
+    } else {
+        match auto_update::motion_install::start() {
+            Ok(Some(profile)) => Some(profile),
+            Ok(None) => return,
+            Err(error) => {
+                eprintln!("Motion startup: {error}");
+                return;
+            }
+        }
+    };
     let args = Args::parse();
+    #[cfg(windows)]
+    let args = Args {
+        user_data_dir: args.user_data_dir.or(motion_profile),
+        ..args
+    };
 
     // `zed --askpass` Makes zed operate in nc/netcat mode for use with askpass
     #[cfg(not(target_os = "windows"))]
@@ -948,6 +977,10 @@ fn main() {
         let (first_window_tx, first_window_rx) = oneshot::channel::<()>();
         let first_window_tx = Rc::new(RefCell::new(Some(first_window_tx)));
         let _first_window_subscription = cx.observe_new::<MultiWorkspace>(move |_, _, _| {
+            #[cfg(windows)]
+            if let Err(error) = auto_update::motion_install::ready() {
+                log::warn!("Motion startup confirmation: {error}");
+            }
             if runs_full_restore && let Some(tx) = first_window_tx.borrow_mut().take() {
                 tx.send(()).ok();
             }

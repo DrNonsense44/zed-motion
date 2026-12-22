@@ -1029,6 +1029,7 @@ pub struct SettingsWindow {
     content_focus_handle: Entity<NonFocusableHandle>,
     files_focus_handle: FocusHandle,
     search_index: Option<Arc<SearchIndex>>,
+    motion_rows: ui::motion::RevealBatch,
     list_state: ListState,
     bottom_spacer_height: Pixels,
     shown_errors: HashSet<String>,
@@ -2079,6 +2080,7 @@ impl SettingsWindow {
             hidden_deleted_skills: HashSet::default(),
             regex_validation_error: None,
             sandbox_host_validation_error: None,
+            motion_rows: Default::default(),
             list_state,
             bottom_spacer_height: px(0.),
             last_copied_link_path: None,
@@ -3708,7 +3710,9 @@ impl SettingsWindow {
                     [actual_item_index]
                     .focus_handle(cx);
 
-                v_flex()
+                settings_window
+                    .motion_rows
+                    .row(v_flex(), current_page_index, index, window, cx)
                     .id(("settings-page-item", actual_item_index))
                     .track_focus(&item_focus_handle)
                     .w_full()
@@ -5505,6 +5509,7 @@ pub mod test {
                 ),
                 files_focus_handle: cx.focus_handle(),
                 search_index: None,
+                motion_rows: Default::default(),
                 list_state: ListState::new(0, gpui::ListAlignment::Top, px(0.0)),
                 bottom_spacer_height: px(0.),
                 shown_errors: HashSet::default(),
@@ -5645,6 +5650,7 @@ pub mod test {
             ),
             files_focus_handle: cx.focus_handle(),
             search_index: None,
+            motion_rows: Default::default(),
             list_state: ListState::new(0, gpui::ListAlignment::Top, px(0.0)),
             bottom_spacer_height: px(0.),
             shown_errors: HashSet::default(),

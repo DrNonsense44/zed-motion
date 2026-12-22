@@ -29,6 +29,77 @@ const SCROLLBAR_SHOW_INTERVAL: Duration = Duration::from_secs(1);
 
 pub struct WasScrolled(pub(crate) bool);
 
+pub(super) struct WheelMotion {
+    start: std::time::Instant,
+    from: gpui::Point<f64>,
+    last: gpui::Point<f64>,
+    target: gpui::Point<f64>,
+    duration: Duration,
+}
+
+impl Editor {
+    pub(super) fn scroll_wheel_lines(
+        &mut self,
+        current: gpui::Point<f64>,
+        desired: gpui::Point<f64>,
+        limit: gpui::Point<f64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(duration) = ui::motion::Motion::Scroll.duration(cx) else {
+            self.wheel_motion = None;
+            self.scroll(desired, window, cx);
+            return;
+        };
+        let pending = self.wheel_motion.take();
+        let delta = desired - current;
+        let mut target = desired;
+        if let Some(previous) = &pending
+            && previous.last == current
+        {
+            let residual = previous.target - current;
+            if residual.y * delta.y > 0. {
+                target.y = (desired.y + residual.y).min(limit.y).max(0.);
+            }
+            if residual.x * delta.x > 0. {
+                target.x = (desired.x + residual.x).min(limit.x).max(0.);
+            }
+        }
+        self.wheel_motion = Some(WheelMotion {
+            start: std::time::Instant::now(),
+            from: current,
+            last: current,
+            target,
+            duration,
+        });
+        if pending.is_none() {
+            cx.on_next_frame(window, Self::advance_wheel);
+        }
+    }
+
+    fn advance_wheel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut motion) = self.wheel_motion.take() else {
+            return;
+        };
+        let current = self.scroll_position(cx);
+        if (current.y - motion.last.y).abs() > 0.001 || (current.x - motion.last.x).abs() > 0.001 {
+            return;
+        }
+        let progress =
+            (motion.start.elapsed().as_secs_f64() / motion.duration.as_secs_f64()).min(1.);
+        if progress >= 1. || cx.reduce_motion() {
+            self.scroll(motion.target, window, cx);
+            return;
+        }
+        let remaining = (1. - progress).powi(3);
+        motion.last =
+            motion.target - (motion.target - motion.from).map(|distance| distance * remaining);
+        self.scroll(motion.last, window, cx);
+        self.wheel_motion = Some(motion);
+        cx.on_next_frame(window, Self::advance_wheel);
+    }
+}
+
 pub type ScrollOffset = f64;
 pub type ScrollPixelOffset = f64;
 #[derive(Clone, Copy, Debug, PartialEq)]

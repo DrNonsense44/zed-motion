@@ -702,7 +702,16 @@ pub fn observe_scrollbar_settings<T: gpui::Global>(cx: &mut App) {
 struct ScrollbarStateWrapper<T: ScrollableHandle>(Entity<ScrollbarState<T>>);
 
 /// A scrollbar state that should be persisted across frames.
+struct WheelTravel {
+    started: Instant,
+    duration: Duration,
+    from: Pixels,
+    last: Pixels,
+    target: Pixels,
+}
+
 struct ScrollbarState<T: ScrollableHandle = ScrollHandle> {
+    wheel: Option<WheelTravel>,
     thumb_state: ThumbState,
     notify_id: Option<EntityId>,
     manually_added: bool,
@@ -752,6 +761,7 @@ impl<T: ScrollableHandle> ScrollbarState<T> {
             style: config.style.unwrap_or_default(),
             reveal_policy: config.reveal_policy,
             show_state: VisibilityState::from_behavior(show_behavior),
+            wheel: None,
             mouse_in_parent: true,
             last_prepaint_state: None,
             _auto_hide_task: None,
@@ -852,6 +862,76 @@ impl<T: ScrollableHandle> ScrollbarState<T> {
 
     fn scroll_handle(&self) -> &T {
         &self.scroll_handle
+    }
+
+    fn glide(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_dragging()
+            || !self.parent_hovered(window)
+            || !self.scroll_handle.viewport().contains(&event.position)
+        {
+            return;
+        }
+        let gpui::ScrollDelta::Lines(lines) = event.delta else {
+            self.wheel = None;
+            return;
+        };
+        if event.modifiers.control || event.modifiers.shift || lines.y == 0. || lines.x != 0. {
+            return;
+        }
+        let Some(duration) = crate::motion::Motion::Scroll.duration(cx) else {
+            return;
+        };
+        let current = self.scroll_handle.offset().y;
+        let delta = window.line_height() * lines.y;
+        let pending = self.wheel.take();
+        let base = pending
+            .as_ref()
+            .filter(|travel| {
+                (travel.last - current).abs() < px(1.)
+                    && (travel.target > current) == (delta > px(0.))
+            })
+            .map_or(current, |travel| travel.target);
+        let target = (base + delta).clamp(-self.scroll_handle.max_offset().y.max(px(0.)), px(0.));
+        if target == current {
+            return;
+        }
+        self.wheel = Some(WheelTravel {
+            started: Instant::now(),
+            duration,
+            from: current,
+            last: current,
+            target,
+        });
+        if pending.is_none() {
+            cx.on_next_frame(window, Self::advance_glide);
+        }
+        cx.stop_propagation();
+    }
+
+    fn advance_glide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut travel) = self.wheel.take() else {
+            return;
+        };
+        let mut offset = self.scroll_handle.offset();
+        if self.is_dragging() || (offset.y - travel.last).abs() > px(1.) {
+            return;
+        }
+        let progress =
+            (travel.started.elapsed().as_secs_f32() / travel.duration.as_secs_f32()).min(1.);
+        let remaining = if cx.reduce_motion() {
+            0.
+        } else {
+            (1. - progress).powi(3)
+        };
+        let limit = self.scroll_handle.max_offset().y.max(px(0.));
+        offset.y =
+            (travel.target + (travel.from - travel.target) * remaining).clamp(-limit, px(0.));
+        self.set_offset(offset, cx);
+        if remaining > 0. {
+            travel.last = self.scroll_handle.offset().y;
+            self.wheel = Some(travel);
+            cx.on_next_frame(window, Self::advance_glide);
+        }
     }
 
     fn set_offset(&mut self, offset: Point<Pixels>, cx: &mut Context<Self>) {
@@ -1665,7 +1745,10 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
                 move |event: &ScrollEvent, phase, window, cx| {
                     state.update(cx, |state, cx| {
                         if phase.capture() && state.parent_hovered(window) {
-                            state.update_hovered_thumb(&event.position, window, cx)
+                            state.update_hovered_thumb(&event.position, window, cx);
+                            if matches!(state.style, ScrollbarStyle::Regular) {
+                                state.glide(event, window, cx);
+                            }
                         }
                     });
                 }

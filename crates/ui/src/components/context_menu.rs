@@ -1899,7 +1899,11 @@ impl ContextMenu {
                             }))
                             .occlude()
                             .child(canvas)
-                            .child(submenu),
+                            .child(crate::motion::Motion::Menu.enter(
+                                div().child(submenu),
+                                ("submenu-motion", ix),
+                                cx,
+                            )),
                     ),
             )
             .with_priority(self.submenu_depth + 2),
